@@ -1,29 +1,18 @@
-LOGIHOME OPTIMIZER V3 – DEPLOIEMENT STREAMLIT
+LOGIHOME OPTIMIZER V4
 
-Fichiers à téléverser à la racine du dépôt GitHub :
-- app.py
-- requirements.txt
+Mise à jour à partir de la V3.
+- Départ dépôt verrouillé pour chaque tournée de flotte.
+- Adresse du dépôt obligatoire à valider avant le calcul.
+- Traçabilité par fourgon : commandes, ordre de visite, caractéristiques, créneau, distance/temps depuis l'arrêt précédent.
+- Carte des segments individuels par client.
+- Nouvel onglet Avant / Après : ordre initial vs ordre réordonné par le moteur OSRM, à commandes affectées identiques.
+- Comparaison indépendante du modèle IA : l'IA estime la durée d'intervention, elle ne calcule pas les routes.
 
-Configuration Streamlit Community Cloud :
-- Repository : votre-compte/logihome-optimizer
-- Branch : main
-- Main file path : app.py
+Installation Streamlit Cloud : remplacer app.py et requirements.txt dans le dépôt GitHub.
 
-NOUVEAUTES V3
-- Adresse du dépôt modifiable dans la barre latérale.
-- Bouton de vérification / géocodage de l'adresse du dépôt.
-- Coordonnées du dépôt conservées pendant la session.
-- Le calcul des tournées de flotte exige la validation du dépôt.
-- Interface modernisée : bandeau, cartes KPI, onglets retravaillés.
-- Graphiques multicolores et indicateurs de capacité vert/rouge.
-- Point A de l'itinéraire personnalisé prérempli avec l'adresse du dépôt.
-
-IMPORTANT – ADRESSE DU DEPOT
-L'application ne connaît pas l'adresse postale réelle du dépôt LOGIHOME. La valeur initiale « Garonor, 93600 Aulnay-sous-Bois, France » localise la zone de Garonor, pas nécessairement le bâtiment ou le quai de LOGIHOME. Remplace-la par l'adresse complète exacte puis clique sur « Vérifier / localiser le dépôt » avant d'optimiser les tournées.
-
-LIMITES TECHNIQUES
-- Données de commandes et historique IA fictifs.
-- Géocodage via Nominatim et routage via OSRM public ; services soumis à disponibilité et règles d'utilisation.
-- OSRM utilise ici un profil voiture standard. Le PTAC, les dimensions, ADR, restrictions de tunnels, zones et marchandises ne sont pas validés automatiquement.
-- Aucun trafic temps réel ni garantie réglementaire. Contrôler les restrictions officielles et la signalisation.
-- La répartition multi-véhicules reste une heuristique pédagogique, pas un solveur professionnel complet de tournées avec créneaux, charge utile et contraintes véhicules.
+Limites :
+- OSRM public est un service de démonstration, sans SLA ni trafic temps réel.
+- L'optimisation de l'ordre des arrêts est une heuristique de routage, pas une garantie d'optimum mathématique.
+- Les commandes de démonstration sont fictives.
+- Le calcul commence au dépôt et s'arrête au dernier client ; le retour au dépôt n'est pas ajouté automatiquement.
+- Les contraintes poids/dimensions/ADR ne sont pas certifiées.

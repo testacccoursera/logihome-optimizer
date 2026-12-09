@@ -32,28 +32,84 @@ def geocode(q):
  r=requests.get('https://nominatim.openstreetmap.org/search',params={'q':q,'format':'jsonv2','limit':1,'countrycodes':'fr'},headers={'User-Agent':'LOGIHOME-academic-prototype/2.0'},timeout=20);r.raise_for_status();d=r.json()
  if not d: raise ValueError('Adresse introuvable. Ajoute la commune ou le code postal.')
  return float(d[0]['lat']),float(d[0]['lon']),d[0].get('display_name',q)
-def osrm(points,trip=False):
- cs=';'.join(f'{lon},{lat}' for lat,lon in points);kind='trip' if trip and len(points)>2 else 'route';url=f'https://router.project-osrm.org/{kind}/v1/driving/{cs}';params={'overview':'full','geometries':'geojson','steps':'true'}
- if kind=='trip':params.update({'roundtrip':'false','source':'first','destination':'last'})
+
+def osrm_route(points):
+ cs=';'.join(f'{lon},{lat}' for lat,lon in points)
+ url=f'https://router.project-osrm.org/route/v1/driving/{cs}'
+ params={'overview':'full','geometries':'geojson','steps':'true'}
  r=requests.get(url,params=params,timeout=35);r.raise_for_status();d=r.json()
  if d.get('code')!='Ok':raise ValueError(d.get('message','Aucun itinéraire routier trouvé'))
- route=d['trips'][0] if kind=='trip' else d['routes'][0]
- order=list(range(len(points)))
- if kind=='trip':order=sorted(range(len(points)),key=lambda i:d['waypoints'][i]['waypoint_index'])
- return route,order
+ return d['routes'][0]
 
-def route_map(results):
- m=folium.Map(location=[DEPOT[1],DEPOT[2]],zoom_start=10);folium.Marker([DEPOT[1],DEPOT[2]],tooltip=DEPOT[0],icon=folium.Icon(color='black',icon='home')).add_to(m);colors=['blue','green','purple','orange','red']
+def osrm_optimized_trip(points):
+ # Le dépôt est toujours le premier point et reste fixe comme origine.
+ cs=';'.join(f'{lon},{lat}' for lat,lon in points)
+ url=f'https://router.project-osrm.org/trip/v1/driving/{cs}'
+ params={'overview':'full','geometries':'geojson','steps':'true',
+         'roundtrip':'false','source':'first','destination':'any'}
+ r=requests.get(url,params=params,timeout=40);r.raise_for_status();d=r.json()
+ if d.get('code')!='Ok':raise ValueError(d.get('message','Aucune tournée optimisée trouvée'))
+ waypoints=d.get('waypoints',[])
+ order=sorted(range(len(waypoints)),key=lambda i:waypoints[i].get('waypoint_index',i))
+ if not order or order[0] != 0:
+  raise ValueError("Le moteur n'a pas conservé le dépôt comme origine.")
+ return d['trips'][0],order
+
+def route_trace(stops, mode='optimized'):
+ # Produit une trace détaillée : chaque segment va du dépôt/client précédent au client courant.
+ if mode=='optimized' and len(stops)>1:
+  pts=[(DEPOT[1],DEPOT[2])]+[(float(s['Latitude']),float(s['Longitude'])) for s in stops]
+  route,order=osrm_optimized_trip(pts)
+  ordered=[stops[idx-1] for idx in order if idx>0 and idx-1 < len(stops)]
+  if len(ordered)!=len(stops):
+   raise ValueError("Ordre de visite incomplet retourné par le moteur routier.")
+ else:
+  ordered=list(stops)
+  pts=[(DEPOT[1],DEPOT[2])]+[(float(s['Latitude']),float(s['Longitude'])) for s in ordered]
+  route=osrm_route(pts)
+ # Calcul de chaque tronçon pour associer une distance/ETA au client desservi.
+ legs=[]
+ previous=(DEPOT[1],DEPOT[2])
+ for position,stop in enumerate(ordered,1):
+  current=(float(stop['Latitude']),float(stop['Longitude']))
+  leg=osrm_route([previous,current])
+  legs.append({'order':position,'stop':stop,'from': 'Entrepôt LOGIHOME' if position==1 else ordered[position-2]['Commande'],
+               'km':leg['distance']/1000,'min':leg['duration']/60,
+               'geometry':leg['geometry']['coordinates']})
+  previous=current
+ return {'route':route,'stops':ordered,'legs':legs,
+         'km':route['distance']/1000,'min':route['duration']/60}
+
+def route_map(results, show_legs=False):
+ m=folium.Map(location=[DEPOT[1],DEPOT[2]],zoom_start=10,control_scale=True)
+ folium.Marker([DEPOT[1],DEPOT[2]],tooltip='DÉPART OBLIGATOIRE · Entrepôt LOGIHOME',
+               icon=folium.Icon(color='black',icon='home')).add_to(m)
+ colors=['#2563eb','#16a34a','#9333ea','#ea580c','#dc2626','#0891b2','#a21caf']
  for i,x in enumerate(results):
-  co=[(lat,lon) for lon,lat in x['route']['geometry']['coordinates']];folium.PolyLine(co,color=colors[i%5],weight=5,tooltip=x['name']).add_to(m)
-  for j,s in enumerate(x['stops'],1):folium.Marker([s['Latitude'],s['Longitude']],tooltip=f"{x['name']} – {s['Commande']} – {s['Ville']}",icon=folium.DivIcon(html=f'<div style="background:{colors[i%5]};color:white;border-radius:50%;width:24px;height:24px;text-align:center;line-height:24px">{j}</div>')).add_to(m)
+  color=colors[i%len(colors)]
+  if show_legs and x.get('legs'):
+   for leg in x['legs']:
+    co=[(lat,lon) for lon,lat in leg['geometry']]
+    folium.PolyLine(co,color=color,weight=5,opacity=.82,
+                    tooltip=f"{x['name']} · {leg['stop']['Commande']} · {leg['km']:.1f} km").add_to(m)
+  else:
+   co=[(lat,lon) for lon,lat in x['route']['geometry']['coordinates']]
+   folium.PolyLine(co,color=color,weight=5,opacity=.82,tooltip=x['name']).add_to(m)
+  for j,s in enumerate(x['stops'],1):
+   folium.Marker([s['Latitude'],s['Longitude']],
+    tooltip=f"{x['name']} · arrêt {j} · {s['Commande']} · {s['Ville']}",
+    popup=f"<b>{s['Commande']}</b><br>{s['Ville']}<br>{s['Produit']}",
+    icon=folium.DivIcon(html=f'<div style="background:{color};color:white;border:2px solid white;border-radius:50%;width:25px;height:25px;text-align:center;line-height:21px;font-weight:bold">{j}</div>')).add_to(m)
  return m
+
 if 'depot_address' not in st.session_state:st.session_state.depot_address='Garonor, 93600 Aulnay-sous-Bois, France'
 if 'depot_validated' not in st.session_state:st.session_state.depot_validated=False
 if 'depot_coords' not in st.session_state:st.session_state.depot_coords=(48.953,2.463)
 DEPOT[1],DEPOT[2]=st.session_state.depot_coords
 if 'orders' not in st.session_state:st.session_state.orders=demo()
 if 'routes' not in st.session_state:st.session_state.routes=[]
+if 'simple_routes' not in st.session_state:st.session_state.simple_routes=[]
+if 'optimized_routes' not in st.session_state:st.session_state.optimized_routes=[]
 st.markdown('<div class="hero"><div class="section-kicker">SMART LAST-MILE MANAGEMENT</div><h1>🚚 LOGIHOME OPTIMIZER</h1><p>Planifier · Optimiser · Piloter les opérations du dernier kilomètre</p></div>',unsafe_allow_html=True)
 st.warning('Prototype académique : commandes et historiques fictifs. Itinéraires routiers calculés via OSRM/OpenStreetMap. Pas de trafic temps réel ni de certification réglementaire véhicule.')
 with st.sidebar:
@@ -69,7 +125,7 @@ with st.sidebar:
  else:st.caption('🟠 Localisation provisoire : vérifie l’adresse exacte avant de calculer les tournées.')
  st.divider()
  st.header('⚙️ Paramètres de la journée');vans=st.number_input('Nombre de fourgons',1,15,5);cap=st.number_input('Capacité par fourgon (commandes)',1,30,6);st.divider();st.subheader('Profil véhicule');weight=st.number_input('PTAC (tonnes)',.5,40.,3.5,.1);height=st.number_input('Hauteur (m)',1.,5.,2.7,.1);width=st.number_input('Largeur (m)',1.,3.,2.1,.1);length=st.number_input('Longueur (m)',2.,20.,5.5,.1);cargo=st.selectbox('Marchandises',['Électroménager courant','Marchandises réglementées / ADR'])
-tabs=st.tabs(['📊 Dashboard','📦 Commandes','🧭 Optimisation flotte','📍 Itinéraire A → B','🤖 Performance IA','⚠️ Sécurité & restrictions'])
+tabs=st.tabs(['📊 Dashboard','📦 Commandes','🧭 Optimisation flotte','🧾 Traçabilité fourgons','⚖️ Avant / Après optimisation','📍 Itinéraire A → B','🤖 Performance IA','⚠️ Sécurité & restrictions'])
 with tabs[0]:
  o=st.session_state.orders;dur=predict(o.rename(columns={'Produit':'produit','Étage':'etage','Ascenseur':'ascenseur','Installation':'installation'}));a,b,c,d=st.columns(4);a.metric('Commandes à livrer',len(o),delta='Volume du jour');b.metric('Fourgons disponibles',vans,delta='Flotte mobilisable');c.metric('Capacité totale',vans*cap,delta=f'{max(0,vans*cap-len(o))} places restantes',delta_color='normal' if vans*cap>=len(o) else 'inverse');d.metric('Intervention moyenne',f'{np.mean(dur):.0f} min',delta='Estimation IA')
  l,r=st.columns(2)
@@ -91,32 +147,125 @@ with tabs[1]:
  st.subheader('Registre des commandes');st.session_state.orders=st.data_editor(st.session_state.orders,use_container_width=True,num_rows='dynamic')
  x,y=st.columns(2)
  with x:
-  if st.button('Réinitialiser les 24 commandes fictives'):st.session_state.orders=demo();st.session_state.routes=[];st.rerun()
+  if st.button('Réinitialiser les 24 commandes fictives'):st.session_state.orders=demo();st.session_state.routes=[];st.session_state.simple_routes=[];st.session_state.optimized_routes=[];st.rerun()
  with y:st.download_button('Exporter CSV',st.session_state.orders.to_csv(index=False).encode(), 'commandes_logihome.csv','text/csv')
+
 with tabs[2]:
- st.subheader('Calcul des tournées sur le réseau routier');o=st.session_state.orders
+ st.subheader('Calcul des tournées sur le réseau routier')
+ st.caption("Règle de dispatch : chaque tournée commence à l'entrepôt LOGIHOME. Le dépôt est verrouillé comme origine du calcul OSRM.")
+ o=st.session_state.orders
  if len(o)>vans*cap:st.error(f'Capacité insuffisante : {len(o)} commandes / {vans*cap} places.')
+ if not st.session_state.depot_validated:
+  st.warning("Vérifie l'adresse exacte du dépôt dans la barre latérale avant de lancer les calculs.")
  if st.button('🚀 Calculer les tournées routières',type='primary'):
-  if not st.session_state.depot_validated:st.error('Vérifie dabord l’adresse exacte de l’entrepôt dans le panneau latéral.')
+  if not st.session_state.depot_validated:
+   st.error("Le calcul est bloqué : valide d'abord l'adresse de l'entrepôt.")
   elif len(o)>vans*cap:st.error('Augmente la flotte ou sa capacité.')
   else:
-   groups=[[] for _ in range(int(vans))];tmp=o.copy();tmp['dist']=tmp.apply(lambda z:hav((DEPOT[1],DEPOT[2]),(z.Latitude,z.Longitude)),axis=1);tmp=tmp.sort_values('dist').reset_index(drop=True)
-   for i,(_,row) in enumerate(tmp.iterrows()):groups[i%int(vans)].append(row.to_dict())
-   results=[]
+   tmp=o.copy()
+   tmp['dist_depot']=tmp.apply(lambda z:hav((DEPOT[1],DEPOT[2]),(z.Latitude,z.Longitude)),axis=1)
+   tmp=tmp.sort_values('dist_depot').reset_index(drop=True)
+   groups=[[] for _ in range(int(vans))]
+   for i,(_,row) in enumerate(tmp.iterrows()):
+    groups[i%int(vans)].append(row.to_dict())
+   simple_results=[];optimized_results=[]
    try:
     bar=st.progress(0)
-    for i,stops in enumerate(groups):
-     if not stops:continue
-     pts=[(DEPOT[1],DEPOT[2])]+[(s['Latitude'],s['Longitude']) for s in stops];rt,order=osrm(pts,True);ordered=[stops[j-1] for j in order if j>0];results.append({'name':f'Fourgon {i+1}','route':rt,'stops':ordered if len(ordered)==len(stops) else stops,'km':rt['distance']/1000,'min':rt['duration']/60});bar.progress((i+1)/len(groups))
-    st.session_state.routes=results;st.success('Calcul routier terminé.')
-   except Exception as e:st.error(f'Erreur du service routier : {e}. Réessaie plus tard.')
- if st.session_state.routes:
-  rs=st.session_state.routes;a,b,c=st.columns(3);a.metric('Distance totale',f"{sum(x['km'] for x in rs):.1f} km");b.metric('Temps de conduite',f"{sum(x['min'] for x in rs)/60:.1f} h");c.metric('Véhicules mobilisés',len(rs));st_folium(route_map(rs),use_container_width=True,height=520);st.dataframe(pd.DataFrame([{'Véhicule':x['name'],'Distance routière (km)':round(x['km'],1),'Temps conduite (min)':round(x['min']),'Commandes':len(x['stops'])} for x in rs]),use_container_width=True,hide_index=True)
- st.caption('Répartition multi-véhicules heuristique. Le calcul OSRM suit les routes cartographiées mais ne gère pas à lui seul toutes les contraintes de capacité, créneaux et restrictions spécifiques.')
+    active=[(i,stops) for i,stops in enumerate(groups) if stops]
+    for k,(i,stops) in enumerate(active):
+     # Baseline: ordre d'affectation initial, toujours dépôt -> clients.
+     simple=route_trace(stops,mode='simple')
+     simple.update({'name':f'Fourgon {i+1}','vehicle_id':i+1})
+     # Optimisé: même lot de commandes, ordre de visite réordonné, origine dépôt verrouillée.
+     optimized=route_trace(stops,mode='optimized')
+     optimized.update({'name':f'Fourgon {i+1}','vehicle_id':i+1})
+     simple_results.append(simple);optimized_results.append(optimized)
+     bar.progress((k+1)/len(active))
+    st.session_state.simple_routes=simple_results
+    st.session_state.optimized_routes=optimized_results
+    st.session_state.routes=optimized_results
+    st.success("Tournées calculées. Chaque fourgon part de l'entrepôt et chaque client possède son tronçon de trajet.")
+   except Exception as e:
+    st.error(f'Erreur du service routier : {e}. Réessaie dans quelques instants.')
+ if st.session_state.optimized_routes:
+  rs=st.session_state.optimized_routes
+  a,b,c=st.columns(3)
+  a.metric('Distance totale optimisée',f"{sum(x['km'] for x in rs):.1f} km")
+  b.metric('Temps de conduite estimé',f"{sum(x['min'] for x in rs)/60:.1f} h")
+  c.metric('Véhicules mobilisés',len(rs))
+  st_folium(route_map(rs,show_legs=True),use_container_width=True,height=530)
+  st.subheader('Synthèse par véhicule')
+  st.dataframe(pd.DataFrame([{'Véhicule':x['name'],'Départ':'Entrepôt LOGIHOME',
+    'Distance (km)':round(x['km'],1),'Temps conduite (min)':round(x['min']),
+    'Commandes':len(x['stops'])} for x in rs]),use_container_width=True,hide_index=True)
+  st.info("La traçabilité détaillée par client est disponible dans l'onglet « Traçabilité fourgons ».")
+ st.caption("L'optimisation de l'ordre des arrêts est réalisée par le moteur de routage OSRM, pas par le modèle IA de durée d'intervention. Le trajet ne revient pas automatiquement au dépôt : il démarre obligatoirement au dépôt et se termine au dernier client.")
 with tabs[3]:
+ st.subheader('Traçabilité des commandes par fourgon')
+ rs=st.session_state.optimized_routes
+ if not rs:
+  st.info("Calcule d'abord les tournées dans l'onglet « Optimisation flotte ».")
+ else:
+  vehicle_names=[x['name'] for x in rs]
+  chosen=st.selectbox('Sélectionner un fourgon',vehicle_names,key='trace_vehicle')
+  selected=next(x for x in rs if x['name']==chosen)
+  a,b,c=st.columns(3)
+  a.metric('Commandes transportées',len(selected['stops']))
+  b.metric('Distance de la tournée',f"{selected['km']:.1f} km")
+  c.metric('Temps de conduite',f"{selected['min']:.0f} min")
+  st.markdown(f"**Origine obligatoire :** {st.session_state.depot_address}")
+  trace_rows=[]
+  for leg in selected['legs']:
+   s=leg['stop']
+   trace_rows.append({'Ordre':leg['order'],'Commande':s['Commande'],'Ville / adresse':s['Ville'],
+    'Produit':s['Produit'],'Étage':s['Étage'],'Ascenseur':'Oui' if s['Ascenseur'] else 'Non',
+    'Installation':'Oui' if s['Installation'] else 'Non',
+    'Créneau':f"{int(s['Début créneau']):02d}:00–{int(s['Fin créneau']):02d}:00",
+    'Départ du tronçon':leg['from'],'Distance depuis précédent (km)':round(leg['km'],2),
+    'Conduite estimée (min)':round(leg['min'],1)})
+  st.dataframe(pd.DataFrame(trace_rows),use_container_width=True,hide_index=True)
+  st.subheader('Parcours détaillé du fourgon')
+  st_folium(route_map([selected],show_legs=True),use_container_width=True,height=500)
+  st.caption("Chaque ligne correspond au segment routier entre le dépôt (pour le premier client) ou le client précédent et le client desservi. La carte et le tableau suivent le même ordre de visite.")
+with tabs[4]:
+ st.subheader('Comparaison : tournée simple vs tournée optimisée')
+ st.write("Cette comparaison n'utilise pas le modèle IA. Elle compare un ordre de visite initial avec un ordre réorganisé par le moteur de routage pour le même lot de commandes et le même dépôt.")
+ simple=st.session_state.simple_routes
+ optimized=st.session_state.optimized_routes
+ if not simple or not optimized:
+  st.info("Lance d'abord le calcul des tournées dans « Optimisation flotte » pour générer les scénarios avant/après.")
+ else:
+  common=[x['name'] for x in optimized if x['name'] in [y['name'] for y in simple]]
+  vehicle=st.selectbox('Véhicule à comparer',common,key='compare_vehicle')
+  before=next(x for x in simple if x['name']==vehicle)
+  after=next(x for x in optimized if x['name']==vehicle)
+  delta_km=before['km']-after['km'];delta_min=before['min']-after['min']
+  a,b,c=st.columns(3)
+  a.metric('Distance simple',f"{before['km']:.1f} km")
+  b.metric('Distance optimisée',f"{after['km']:.1f} km",delta=f"{delta_km:+.1f} km",delta_color='inverse')
+  c.metric('Écart de distance',f"{(delta_km/before['km']*100):.1f} %" if before['km'] else '—',
+           delta='Réduction' if delta_km>0 else ('Augmentation' if delta_km<0 else 'Identique'),
+           delta_color='normal' if delta_km>0 else 'inverse')
+  st.markdown("#### Avant : ordre initial des commandes")
+  st_folium(route_map([before],show_legs=True),use_container_width=True,height=360)
+  st.markdown("#### Après : ordre optimisé par le moteur routier")
+  st_folium(route_map([after],show_legs=True),use_container_width=True,height=360)
+  comp=pd.DataFrame([
+   {'Indicateur':'Distance routière (km)','Tournée simple':round(before['km'],2),'Tournée optimisée':round(after['km'],2)},
+   {'Indicateur':'Temps de conduite (min)','Tournée simple':round(before['min'],1),'Tournée optimisée':round(after['min'],1)}])
+  st.dataframe(comp,use_container_width=True,hide_index=True)
+  order_before=' → '.join([x['Commande'] for x in before['stops']])
+  order_after=' → '.join([x['Commande'] for x in after['stops']])
+  st.write("**Ordre initial :** Entrepôt → "+order_before)
+  st.write("**Ordre optimisé :** Entrepôt → "+order_after)
+  if delta_km>0:st.success(f"Sur ce lot, l'ordre optimisé réduit la distance estimée de {delta_km:.1f} km.")
+  elif delta_km<0:st.warning(f"Sur ce lot, le résultat optimisé est plus long de {abs(delta_km):.1f} km. L'optimisation heuristique n'assure pas toujours un gain.")
+  else:st.info("Les deux ordres produisent la même distance estimée.")
+  st.caption("Comparaison calculée à partir des mêmes commandes affectées au fourgon. Les estimations dépendent des données cartographiques et du serveur OSRM public.")
+with tabs[5]:
  st.subheader('Itinéraire personnalisé A → B');
  with st.form('ab'):
-  a=st.text_input('Point A – départ','Entrepôt Garonor, Aulnay-sous-Bois, France');b=st.text_input('Point B – destination',"Centre commercial O’Parinor, Aulnay-sous-Bois, France");via=st.text_area('Étapes intermédiaires – une adresse par ligne');opt=st.checkbox('Réordonner les étapes intermédiaires',True);go=st.form_submit_button('Calculer le trajet',type='primary')
+  a=st.text_input('Point A – départ',st.session_state.depot_address,disabled=True,help='Le départ est verrouillé sur l’adresse vérifiée de l’entrepôt LOGIHOME.');b=st.text_input('Point B – destination',"Centre commercial O’Parinor, Aulnay-sous-Bois, France");via=st.text_area('Étapes intermédiaires – une adresse par ligne');opt=st.checkbox('Réordonner les étapes intermédiaires',True);go=st.form_submit_button('Calculer le trajet',type='primary')
  if go:
   try:
    addresses=[a]+[x.strip() for x in via.splitlines() if x.strip()]+[b];pts=[];labels=[]
@@ -130,8 +279,8 @@ with tabs[3]:
     for s in leg.get('steps',[]):steps.append({'Instruction':f"{s.get('maneuver',{}).get('type','Continuer')} – {s.get('name') or 'Voie non renseignée'}",'Distance (m)':round(s.get('distance',0)),'Durée (min)':round(s.get('duration',0)/60,1)})
    if steps:st.dataframe(pd.DataFrame(steps),use_container_width=True,hide_index=True)
   except Exception as e:st.error(f'Calcul impossible : {e}')
-with tabs[4]:
+with tabs[6]:
  st.subheader('Évaluation du modèle IA');test=HIST.sample(frac=.25,random_state=9);train=HIST.drop(test.index);x=pd.get_dummies(train[['produit','etage','ascenseur','installation']],columns=['produit']);xt=pd.get_dummies(test[['produit','etage','ascenseur','installation']],columns=['produit']).reindex(columns=x.columns,fill_value=0);m=RandomForestRegressor(n_estimators=150,random_state=42,min_samples_leaf=2).fit(x,train.duree);pa=m.predict(xt);pb=test.produit.map(train.groupby('produit').duree.mean()).to_numpy();ma=mean_absolute_error(test.duree,pa);mb=mean_absolute_error(test.duree,pb);a,b,c=st.columns(3);a.metric('Erreur moyenne – IA',f'{ma:.1f} min',delta='Plus bas = meilleur');b.metric('Référence simple',f'{mb:.1f} min',delta='Baseline');c.metric('Gain d’erreur',f'{mb-ma:+.1f} min',delta='IA vs référence',delta_color='normal' if ma<=mb else 'inverse');st.plotly_chart(px.bar(pd.DataFrame({'Méthode':['Modèle IA','Moyenne simple'],'MAE (min)':[ma,mb]}),x='Méthode',y='MAE (min)',color='Méthode',text_auto='.1f',color_discrete_map={'Modèle IA':'#16a34a' if ma<=mb else '#ef4444','Moyenne simple':'#94a3b8'}),use_container_width=True);z=test.copy();z['Prédiction IA']=pa;st.plotly_chart(px.scatter(z,x='duree',y='Prédiction IA',color='produit',labels={'duree':'Durée réelle simulée','Prédiction IA':'Durée prédite'},title='Prédiction vs durée simulée'),use_container_width=True);st.caption('Jeu de test synthétique : ces résultats ne démontrent pas les performances sur de vraies livraisons.')
-with tabs[5]:
+with tabs[7]:
  st.subheader('Profil véhicule et restrictions routières');st.write(f'PTAC déclaré : {weight} t · Hauteur : {height} m · Largeur : {width} m · Longueur : {length} m · Marchandises : {cargo}');checks=pd.DataFrame([('Accès routier standard','Pris en compte selon les données routières disponibles'),('Poids / charge par essieu','Non vérifié automatiquement'),('Hauteur / largeur / longueur','Non vérifié automatiquement'),('Tunnels et codes ADR','Non vérifié automatiquement'),('Restrictions marchandises / zones','Non vérifié automatiquement'),('Trafic et fermetures temporaires','Non inclus')],columns=['Contrôle','État']);st.dataframe(checks,use_container_width=True,hide_index=True);st.warning('Le trajet ne doit pas être considéré comme réglementairement autorisé sur la seule base de ce prototype. Les panneaux, arrêtés et restrictions officielles restent prioritaires.');st.markdown('**Évolution possible :** connecter un moteur de routage avec profil petit camion et contraintes de dimensions/poids. GraphHopper documente ces profils et les détails de route (poids maximal, hauteur, accès, marchandises), mais la disponibilité dépend du forfait et de la couverture cartographique.');st.markdown('[Documentation des profils GraphHopper](https://docs.graphhopper.com/guides/map-data-and-routing-profiles) · [API Routing](https://docs.graphhopper.com/openapi/routing)')
-st.divider();st.caption('LOGIHOME OPTIMIZER V3 · Données synthétiques · OSRM / OpenStreetMap · Restrictions véhicule non certifiées')
+st.divider();st.caption('LOGIHOME OPTIMIZER V4 · Données synthétiques · OSRM / OpenStreetMap · Restrictions véhicule non certifiées')
