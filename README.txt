@@ -1,30 +1,29 @@
-LOGIHOME OPTIMIZER – V2 académique
+LOGIHOME OPTIMIZER V3 – DEPLOIEMENT STREAMLIT
 
-DEPLOIEMENT
-1. Créer un dépôt GitHub et y déposer app.py et requirements.txt.
-2. Sur Streamlit Community Cloud, choisir le dépôt, la branche main et le fichier app.py.
-3. Déployer. Aucun Python local n'est nécessaire.
+Fichiers à téléverser à la racine du dépôt GitHub :
+- app.py
+- requirements.txt
 
-FONCTIONNALITES
-- Dashboard avec indicateurs et graphiques.
-- Gestion de commandes : ajout par adresse (géocodage OpenStreetMap), suppression et export CSV.
-- Prédiction du temps d'intervention par Random Forest entraîné sur un historique synthétique.
-- Calcul d'itinéraires routiers via OSRM / OpenStreetMap (pas de lignes droites sur la carte).
-- Optimisation pédagogique de l'ordre des arrêts à partir des distances routières.
-- Calcul d'itinéraire personnalisé A -> B avec étapes intermédiaires.
-- Présentation du profil véhicule et liste de contrôles réglementaires.
+Configuration Streamlit Community Cloud :
+- Repository : votre-compte/logihome-optimizer
+- Branch : main
+- Main file path : app.py
 
-LIMITES IMPORTANTES
-- Toutes les commandes et données d'entraînement sont fictives.
-- OSRM public utilise ici un profil voiture standard. Il ne garantit pas les restrictions de PTAC,
-  hauteur, largeur, longueur, ADR, ZFE, horaires de livraison ou travaux.
-- Le temps OSRM n'est pas une donnée de trafic en temps réel.
-- Le moteur d'optimisation est une heuristique pédagogique, pas un solveur industriel VRP.
-- Les services publics OSRM et Nominatim peuvent être limités ou temporairement indisponibles.
-- Nominatim doit être utilisé raisonnablement : pas de géocodage massif ni de requêtes répétées.
-- Ne pas présenter les routes comme réglementairement autorisées pour un véhicule réel.
+NOUVEAUTES V3
+- Adresse du dépôt modifiable dans la barre latérale.
+- Bouton de vérification / géocodage de l'adresse du dépôt.
+- Coordonnées du dépôt conservées pendant la session.
+- Le calcul des tournées de flotte exige la validation du dépôt.
+- Interface modernisée : bandeau, cartes KPI, onglets retravaillés.
+- Graphiques multicolores et indicateurs de capacité vert/rouge.
+- Point A de l'itinéraire personnalisé prérempli avec l'adresse du dépôt.
 
-POUR UNE VERSION OPERATIONNELLE
-Connecter un moteur de routage professionnel acceptant les profils véhicules et restrictions
-réglementaires, avec données actualisées, clé API et tests métier. Faire valider les itinéraires
-par le responsable transport.
+IMPORTANT – ADRESSE DU DEPOT
+L'application ne connaît pas l'adresse postale réelle du dépôt LOGIHOME. La valeur initiale « Garonor, 93600 Aulnay-sous-Bois, France » localise la zone de Garonor, pas nécessairement le bâtiment ou le quai de LOGIHOME. Remplace-la par l'adresse complète exacte puis clique sur « Vérifier / localiser le dépôt » avant d'optimiser les tournées.
+
+LIMITES TECHNIQUES
+- Données de commandes et historique IA fictifs.
+- Géocodage via Nominatim et routage via OSRM public ; services soumis à disponibilité et règles d'utilisation.
+- OSRM utilise ici un profil voiture standard. Le PTAC, les dimensions, ADR, restrictions de tunnels, zones et marchandises ne sont pas validés automatiquement.
+- Aucun trafic temps réel ni garantie réglementaire. Contrôler les restrictions officielles et la signalisation.
+- La répartition multi-véhicules reste une heuristique pédagogique, pas un solveur professionnel complet de tournées avec créneaux, charge utile et contraintes véhicules.
