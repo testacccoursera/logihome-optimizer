@@ -193,7 +193,7 @@ with tabs[2]:
   a.metric('Distance totale optimisée',f"{sum(x['km'] for x in rs):.1f} km")
   b.metric('Temps de conduite estimé',f"{sum(x['min'] for x in rs)/60:.1f} h")
   c.metric('Véhicules mobilisés',len(rs))
-  st_folium(route_map(rs,show_legs=True),use_container_width=True,height=530)
+  st_folium(route_map(rs,show_legs=True),use_container_width=True,height=530,key='fleet_optimized_map')
   st.subheader('Synthèse par véhicule')
   st.dataframe(pd.DataFrame([{'Véhicule':x['name'],'Départ':'Entrepôt LOGIHOME',
     'Distance (km)':round(x['km'],1),'Temps conduite (min)':round(x['min']),
@@ -225,7 +225,7 @@ with tabs[3]:
     'Conduite estimée (min)':round(leg['min'],1)})
   st.dataframe(pd.DataFrame(trace_rows),use_container_width=True,hide_index=True)
   st.subheader('Parcours détaillé du fourgon')
-  st_folium(route_map([selected],show_legs=True),use_container_width=True,height=500)
+  st_folium(route_map([selected],show_legs=True),use_container_width=True,height=500,key='vehicle_trace_map')
   st.caption("Chaque ligne correspond au segment routier entre le dépôt (pour le premier client) ou le client précédent et le client desservi. La carte et le tableau suivent le même ordre de visite.")
 with tabs[4]:
  st.subheader('Comparaison : tournée simple vs tournée optimisée')
@@ -247,9 +247,9 @@ with tabs[4]:
            delta='Réduction' if delta_km>0 else ('Augmentation' if delta_km<0 else 'Identique'),
            delta_color='normal' if delta_km>0 else 'inverse')
   st.markdown("#### Avant : ordre initial des commandes")
-  st_folium(route_map([before],show_legs=True),use_container_width=True,height=360)
+  st_folium(route_map([before],show_legs=True),use_container_width=True,height=360,key='comparison_before_map')
   st.markdown("#### Après : ordre optimisé par le moteur routier")
-  st_folium(route_map([after],show_legs=True),use_container_width=True,height=360)
+  st_folium(route_map([after],show_legs=True),use_container_width=True,height=360,key='comparison_after_map')
   comp=pd.DataFrame([
    {'Indicateur':'Distance routière (km)','Tournée simple':round(before['km'],2),'Tournée optimisée':round(after['km'],2)},
    {'Indicateur':'Temps de conduite (min)','Tournée simple':round(before['min'],1),'Tournée optimisée':round(after['min'],1)}])
@@ -274,7 +274,7 @@ with tabs[5]:
    with st.spinner('Calcul du trajet routier…'):rt,order=osrm(pts,opt)
    st.metric('Distance routière',f"{rt['distance']/1000:.1f} km");st.metric('Durée estimée',f"{rt['duration']/60:.0f} min");m=folium.Map(location=[pts[0][0],pts[0][1]],zoom_start=11);co=[(lat,lon) for lon,lat in rt['geometry']['coordinates']];folium.PolyLine(co,color='#2563eb',weight=6).add_to(m)
    for i,(lat,lon) in enumerate(pts):folium.Marker([lat,lon],tooltip=f'Étape {i+1}: {labels[i]}').add_to(m)
-   st_folium(m,use_container_width=True,height=500);st.subheader('Étapes');st.write(' → '.join(labels[i] for i in order));steps=[]
+   st_folium(m,use_container_width=True,height=500,key='ab_route_map');st.subheader('Étapes');st.write(' → '.join(labels[i] for i in order));steps=[]
    for leg in rt.get('legs',[]):
     for s in leg.get('steps',[]):steps.append({'Instruction':f"{s.get('maneuver',{}).get('type','Continuer')} – {s.get('name') or 'Voie non renseignée'}",'Distance (m)':round(s.get('distance',0)),'Durée (min)':round(s.get('duration',0)/60,1)})
    if steps:st.dataframe(pd.DataFrame(steps),use_container_width=True,hide_index=True)
